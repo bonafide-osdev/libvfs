@@ -82,6 +82,21 @@ int vfs_list(const char *path, char *listing, int maxlength)
 	return 0;
 }
 
+int vfs_create(const char *path)
+{
+	char temp_buffer[1];
+	if (!vfs_read(path, temp_buffer, 0, 1))		// the file exists
+	{
+		return 1;
+	}
+	temp_buffer[0] = '\0';
+	if (vfs_write(path, temp_buffer, 0, 1))		// couldn't write somehow
+	{
+		return 1;
+	}
+	return 0;
+}
+
 int vfs_read(const char *path, void *data, int offset, int length)
 {
 	u32 code;
