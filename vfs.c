@@ -4,6 +4,7 @@
 #include "uvfs.h"
 #include "string.h"
 #include "errno.h"
+#include "diag.h"
 #include "vfs/vfs.h"
 
 // Each call sends its path with its terminator, and returns the VFS's answer:
@@ -96,16 +97,21 @@ int vfs_list(const char *path, char *listing, int maxlength)
 int vfs_create(const char *path)
 {
 	char temp_buffer[1];
+	dprintf("vfs_create started\n");
 	if (vfs_read(path, temp_buffer, 0, 1))		// the file exists
 	{
 		errno = EEXIST;
+		dprintf("vfs_create: the file exists\n");
 		return 0;
 	}
 	temp_buffer[0] = '\0';
 	if (!vfs_write(path, temp_buffer, 0, 1))		// couldn't write somehow
 	{
+		errno = EPERM;
+		dprintf("vfs_create couldn't write\n");
 		return 0;
 	}
+	dprintf("vfs_create done\n");
 	return 1;
 }
 
