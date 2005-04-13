@@ -1,10 +1,9 @@
 #include "threads.h"
 #include "os.h"
 #include "types.h"
-#include "uvfs.h"
+#include "vfs/vfs.h"
 #include "string.h"
 #include "errno.h"
-#include "vfs/vfs.h"
 
 // Each call sends its path with its terminator, and returns the VFS's answer:
 // non-zero when it worked. When it can't be sent it returns 0, with errno set
