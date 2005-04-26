@@ -44,7 +44,7 @@ vfs_object *vfs_open(const char *file, const mimetype_t mimetype, u8 mode)
 		case VFS_err_no_file:
 			errno = ENOENT;
 			break;
-		case VFS_err_ro:
+		case VFS_err_no_write:
 			errno = EROFS;
 			break;
 		default:
