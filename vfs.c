@@ -59,6 +59,28 @@ vfs_object *vfs_open(const char *file, const mimetype_t mimetype, u8 mode)
 	return NULL;
 }
 
+// The size of vo's file, from the VFS: (u64)-1 when it can't say, with errno
+// set
+u64 vfs_get_file_size(vfs_object *vo){
+	thread_num vfs = get_vfs();
+	u32 code;
+	if(vo == NULL){
+		errno = EINVAL; // a NULL vfs_object
+		return (u64)-1;
+	}
+	vfs_file_size vfs_size;
+	vfs_size.vfs_id = vo->vfs_id;
+	vfs_size.file_size = 0;
+	send_ipc(vfs, VFS_file_size, &vfs_size, sizeof(vfs_file_size), NULL, 0);
+	vfs.tid = INVALID_TID;	// (any of the VFS's threads may answer)
+	receive_ipc_from(vfs, &code, &vfs_size, sizeof(vfs_file_size), NULL, 0);
+	if(code != VFS_file_size){
+		errno = vfs_errno(code);
+		return (u64)-1;
+	}
+	return vfs_size.file_size;
+}
+
 // Reads data_length bytes at data_offset in vo's file into data, from vo's
 // buffer when it holds them, else from the VFS (which fills the buffer).
 // Returns how many bytes it read: 0 when it couldn't, with errno set.
@@ -121,4 +143,14 @@ int vfs_read(vfs_object *vo, void *data, u64 data_offset, u64 data_length){
 	}
 	memcpy(data,(char *)vo->data + (data_offset - vo->data_offset),have);
 	return (int)have;
+}
+
+// Done with vo's file: its buffer is freed (the VFS isn't told yet, and vo
+// itself is the caller's to free)
+void vfs_close(vfs_object *vo){
+	if(vo != NULL && vo->data != NULL){
+		virt_free(vo->data, vo->data_length);
+		vo->data = NULL;
+		vo->data_length = 0;
+	}
 }
