@@ -1,5 +1,6 @@
-# libvfs: asking the VFS for files, a library programs link
-C_CODE = vfs.c
+# libvfs: asking the VFS for files, a library programs link (part of libc
+# since svn r696: lib's Makefile.user links it)
+C_CODE = vfs.c thing.c
 CLEAN = libvfs.a
 
 all: libvfs.a
