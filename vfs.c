@@ -13,6 +13,10 @@ static int vfs_errno(u32 code){
 			return ENOENT;
 		case VFS_err_no_write:
 			return EROFS;
+		case VFS_err_invalid_path:
+			return EBADPATH;
+		case VFS_err_invalid_mp:
+			return EBADMOUNT;
 		default:
 			return EUNKNOWN;
 	}
