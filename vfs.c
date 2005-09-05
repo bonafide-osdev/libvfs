@@ -24,7 +24,6 @@ static int vfs_errno(u32 code){
 
 vfs_object *vfs_open(const char *file, const mimetype_t mimetype, u8 mode)
 {
-	thread_num vfs = get_vfs();
 	size_t name_length = strlen(file);
 	if(name_length >= MAX_PATH){
 		errno = ENAMETOOLONG;
@@ -45,20 +44,19 @@ vfs_object *vfs_open(const char *file, const mimetype_t mimetype, u8 mode)
 	vfo->mode = mode;
 	memcpy(vfo->filename, file, name_length + 1);
 
-	send_ipc(vfs, VFS_file_open, vfo, sizeof(vfs_file_open) + name_length + 1, NULL, 0);
+	struct ipc_mesg ipc_out = { .to = get_vfs(), .message = VFS_file_open,
+		.copy_data = vfo, .copy_length = sizeof(vfs_file_open) + name_length + 1 };
+	struct ipc_mesg ipc_in = { .copy_data = object, .copy_length = sizeof(vfs_object) };
+	send_ipc(&ipc_out, &ipc_in);
 	free(vfo);
 
-	u32 code;
-	vfs.tid = INVALID_TID;	// (any of the VFS's threads may answer)
-	receive_ipc_from(vfs, &code, object, sizeof(vfs_object), NULL, 0);
-
-	if(code == VFS_file_open){ // operation successful
+	if(ipc_in.message == VFS_file_open){ // operation successful
 		object->data = NULL; // no file data
 		object->data_offset = 0;
 		object->data_length = 0;
 		return object;
 	}
-	errno = vfs_errno(code);
+	errno = vfs_errno(ipc_in.message);
 	free(object); // returning NULL means there was a problem
 	return NULL;
 }
@@ -66,8 +64,6 @@ vfs_object *vfs_open(const char *file, const mimetype_t mimetype, u8 mode)
 // The size of vo's file, from the VFS: (u64)-1 when it can't say, with errno
 // set
 u64 vfs_get_file_size(vfs_object *vo){
-	thread_num vfs = get_vfs();
-	u32 code;
 	if(vo == NULL){
 		errno = EINVAL; // a NULL vfs_object
 		return (u64)-1;
@@ -75,11 +71,12 @@ u64 vfs_get_file_size(vfs_object *vo){
 	vfs_file_size vfs_size;
 	vfs_size.vfs_id = vo->vfs_id;
 	vfs_size.file_size = 0;
-	send_ipc(vfs, VFS_file_size, &vfs_size, sizeof(vfs_file_size), NULL, 0);
-	vfs.tid = INVALID_TID;	// (any of the VFS's threads may answer)
-	receive_ipc_from(vfs, &code, &vfs_size, sizeof(vfs_file_size), NULL, 0);
-	if(code != VFS_file_size){
-		errno = vfs_errno(code);
+	struct ipc_mesg ipc_out = { .to = get_vfs(), .message = VFS_file_size,
+		.copy_data = &vfs_size, .copy_length = sizeof(vfs_file_size) };
+	struct ipc_mesg ipc_in = { .copy_data = &vfs_size, .copy_length = sizeof(vfs_file_size) };
+	send_ipc(&ipc_out, &ipc_in);
+	if(ipc_in.message != VFS_file_size){
+		errno = vfs_errno(ipc_in.message);
 		return (u64)-1;
 	}
 	return vfs_size.file_size;
@@ -89,8 +86,6 @@ u64 vfs_get_file_size(vfs_object *vo){
 // buffer when it holds them, else from the VFS (which fills the buffer).
 // Returns how many bytes it read: 0 when it couldn't, with errno set.
 int vfs_read(vfs_object *vo, void *data, u64 data_offset, u64 data_length){
-	thread_num vfs = get_vfs();
-	u32 code;
 	if(vo == NULL || data == NULL || data_length == 0){
 		errno = EINVAL; // a NULL vfs_object or data, or nothing to read
 		return 0;
@@ -117,12 +112,14 @@ int vfs_read(vfs_object *vo, void *data, u64 data_offset, u64 data_length){
 	vfr.vfs_id = vo->vfs_id;
 	vfr.data_offset = data_offset;
 	vfr.data_length = dl;
-	send_ipc( vfs, VFS_file_read, &vfr, sizeof(vfs_file_read), NULL, 0);
-	vfs.tid = INVALID_TID;	// (any of the VFS's threads may answer)
-	receive_ipc_from( vfs, &code, &vfr, sizeof(vfs_file_read), buffer, dl);
-	if(code != VFS_file_read){
+	struct ipc_mesg ipc_out = { .to = get_vfs(), .message = VFS_file_read,
+		.copy_data = &vfr, .copy_length = sizeof(vfs_file_read) };
+	struct ipc_mesg ipc_in = { .copy_data = &vfr, .copy_length = sizeof(vfs_file_read),
+		.map_data = buffer, .map_length = dl };
+	send_ipc(&ipc_out, &ipc_in);
+	if(ipc_in.message != VFS_file_read){
 		virt_free(buffer, dl);
-		errno = vfs_errno(code);
+		errno = vfs_errno(ipc_in.message);
 		return 0;
 	}
 	// (the answer says what it holds: the pages past that are given back, so
