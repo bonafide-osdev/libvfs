@@ -6,10 +6,13 @@
 #ifndef vfs_internal_h
 #define vfs_internal_h
 
+#include <pthread.h>
+
 #include "vfs/file.h"
 
 // Ask VFS to read or write (data is NULL if there isn't any to write). It does VFS_FILE_READ_MAX
-// at most. The answer's there until the next one. NULL: there wasn't one
+// at most. The answer's there until the next one, so lock vfs_lock first. NULL: there wasn't one
+extern pthread_mutex_t vfs_lock;
 const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags);
 
 #endif

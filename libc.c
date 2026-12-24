@@ -53,11 +53,13 @@ static int read_file(const char *path, u64 offset, void *to, size_t max, u64 *si
 	if(strlen(path) >= VFS_PATH_MAX){
 		return -ENAMETOOLONG;
 	}
+	pthread_mutex_lock(&vfs_lock);
 	const vfs_file_answer *a = file_ask(VFS_FILE_READ, path, offset, NULL, max, 0);
 	const int got = result(a, size);
 	if(got > 0){
 		memcpy(to, a->data, got);
 	}
+	pthread_mutex_unlock(&vfs_lock);
 	return got;
 }
 
@@ -65,13 +67,20 @@ static int write_file(const char *path, u64 offset, const void *from, size_t cou
 	if(strlen(path) >= VFS_PATH_MAX){
 		return -ENAMETOOLONG;
 	}
-	return result(file_ask(VFS_FILE_WRITE, path, offset, from, count, flags), size);
+	pthread_mutex_lock(&vfs_lock);
+	const int got = result(file_ask(VFS_FILE_WRITE, path, offset, from, count, flags), size);
+	pthread_mutex_unlock(&vfs_lock);
+	return got;
 }
 
 static const file_hooks vfs_hooks = { .read = read_file, .write = write_file };
 
-static int change_directory(const char *path, u32 how){
-	const int got = write_file(path, 0, NULL, 0, how | VFS_FILE_DIRECTORY, NULL);
+static int change_directory(const char *name, u32 how){
+	char path[FILE_PATH_MAX];
+	int got = __libc_full_path(name, path);
+	if(got == 0){
+		got = write_file(path, 0, NULL, 0, how | VFS_FILE_DIRECTORY, NULL);
+	}
 	if(got < 0){
 		errno = -got;
 		return -1;

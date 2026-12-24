@@ -3,18 +3,26 @@
 // is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
 // this code is covered by the BGL (BFOS Global License)
 
+#include <pthread.h>
+
 #include "stdio.h"
 #include "string.h"
 #include "sys/os.h"
 #include "auth/auth.h"
+#include "extra/file_hooks.h"
 #include "vfs/file.h"
 
 #include "internal.h"
+
+_Static_assert(FILE_PATH_MAX == VFS_PATH_MAX, "libc makes the paths");
 
 #define WAIT 3000 // (in 100ths of a second: floppies are slow)
 
 static cap_id vfs_cap = { CAP_ALL };
 static u32 for_user = 0;
+
+// There's only room for one answer: whoever uses file_ask has this until they've copied it
+pthread_mutex_t vfs_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void vfs_for_user(u32 user){
 	for_user = user;
@@ -76,27 +84,41 @@ const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const vo
 	return (a != NULL && a->status == vfs_file_ok && a->count > count) ? NULL : a;
 }
 
-int vfs_read(const char *path, u64 offset, void *to, size_t max, u64 *size){
-	const vfs_file_answer *a = file_ask(VFS_FILE_READ, path, offset, NULL, max, 0);
-	if(a == NULL || a->status != vfs_file_ok){
+int vfs_read(const char *name, u64 offset, void *to, size_t max, u64 *size){
+	int got = -1;
+	char path[VFS_PATH_MAX];
+	if(__libc_full_path(name, path) != 0){
 		return -1;
 	}
-	memcpy(to, a->data, a->count);
-	if(size != NULL){
-		*size = a->size;
+	pthread_mutex_lock(&vfs_lock);
+	const vfs_file_answer *a = file_ask(VFS_FILE_READ, path, offset, NULL, max, 0);
+	if(a != NULL && a->status == vfs_file_ok){
+		memcpy(to, a->data, a->count);
+		if(size != NULL){
+			*size = a->size;
+		}
+		got = a->count;
 	}
-	return a->count;
+	pthread_mutex_unlock(&vfs_lock);
+	return got;
 }
 
-int vfs_write(const char *path, u64 offset, const void *from, size_t count, u32 flags, u64 *size){
-	const vfs_file_answer *a = file_ask(VFS_FILE_WRITE, path, offset, from, count, flags);
-	if(a == NULL || a->status != vfs_file_ok){
+int vfs_write(const char *name, u64 offset, const void *from, size_t count, u32 flags, u64 *size){
+	int got = -1;
+	char path[VFS_PATH_MAX];
+	if(__libc_full_path(name, path) != 0){
 		return -1;
 	}
-	if(size != NULL){
-		*size = a->size;
+	pthread_mutex_lock(&vfs_lock);
+	const vfs_file_answer *a = file_ask(VFS_FILE_WRITE, path, offset, from, count, flags);
+	if(a != NULL && a->status == vfs_file_ok){
+		if(size != NULL){
+			*size = a->size;
+		}
+		got = a->count;
 	}
-	return a->count;
+	pthread_mutex_unlock(&vfs_lock);
+	return got;
 }
 
 bool vfs_delete(const char *path){
@@ -106,16 +128,20 @@ bool vfs_delete(const char *path){
 // Get an array of things that are this big
 static int get_list(u32 type, const char *path, u32 first, void *to, size_t max, size_t each){
 	const size_t most = VFS_FILE_READ_MAX / each;
+	int got = -1;
+	pthread_mutex_lock(&vfs_lock);
 	const vfs_file_answer *a = file_ask(type, path, first, NULL, ((max < most) ? max : most) * each, 0);
-	if(a == NULL || a->status != vfs_file_ok || a->count % each != 0){
-		return -1;
+	if(a != NULL && a->status == vfs_file_ok && a->count % each == 0){
+		memcpy(to, a->data, a->count);
+		got = a->count / each;
 	}
-	memcpy(to, a->data, a->count);
-	return a->count / each;
+	pthread_mutex_unlock(&vfs_lock);
+	return got;
 }
 
-int vfs_list(const char *path, u32 first, vfs_file_entry *entries, size_t max){
-	return get_list(VFS_FILE_LIST, path, first, entries, max, sizeof(vfs_file_entry));
+int vfs_list(const char *name, u32 first, vfs_file_entry *entries, size_t max){
+	char path[VFS_PATH_MAX];
+	return (__libc_full_path(name, path) != 0) ? -1 : get_list(VFS_FILE_LIST, path, first, entries, max, sizeof(vfs_file_entry));
 }
 
 int vfs_mounts(u32 first, vfs_mount *mounts, size_t max){
@@ -130,8 +156,10 @@ bool vfs_sync(void){
 		if(mount.writable){
 			char path[sizeof(mount.name) + 4];
 			snprintf(path, sizeof(path), ":%s:/", mount.name);
+			pthread_mutex_lock(&vfs_lock);
 			const vfs_file_answer *a = file_ask(VFS_FILE_SYNC, path, 0, NULL, 0, 0);
 			ok = (a != NULL && a->status == vfs_file_ok) && ok;
+			pthread_mutex_unlock(&vfs_lock);
 		}
 	}
 	return ok && got == 0;
