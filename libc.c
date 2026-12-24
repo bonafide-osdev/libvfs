@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "string.h"
 #include "extra/file_hooks.h"
@@ -13,7 +14,8 @@
 #include "internal.h"
 
 _Static_assert(FILE_CREATE == VFS_FILE_CREATE && FILE_NEW == VFS_FILE_NEW && FILE_TRUNCATE == VFS_FILE_TRUNCATE
-	&& FILE_APPEND == VFS_FILE_APPEND && FILE_DELETE == VFS_FILE_DELETE, "these are given to VFS as they are");
+	&& FILE_APPEND == VFS_FILE_APPEND && FILE_DELETE == VFS_FILE_DELETE
+	&& FILE_DIRECTORY == VFS_FILE_DIRECTORY, "these are given to VFS as they are");
 
 // What the hooks return for an answer
 static int result(const vfs_file_answer *a, u64 *size){
@@ -36,6 +38,12 @@ static int result(const vfs_file_answer *a, u64 *size){
 			return -ENOSPC;
 		case vfs_file_bad_name:
 			return -EINVAL;
+		case vfs_file_is_directory:
+			return -EISDIR;
+		case vfs_file_not_directory:
+			return -ENOTDIR;
+		case vfs_file_not_empty:
+			return -ENOTEMPTY;
 		default:
 			return -EIO;
 	}
@@ -61,6 +69,24 @@ static int write_file(const char *path, u64 offset, const void *from, size_t cou
 }
 
 static const file_hooks vfs_hooks = { .read = read_file, .write = write_file };
+
+static int change_directory(const char *path, u32 how){
+	const int got = write_file(path, 0, NULL, 0, how | VFS_FILE_DIRECTORY, NULL);
+	if(got < 0){
+		errno = -got;
+		return -1;
+	}
+	return 0;
+}
+
+int mkdir(const char *path, mode_t mode){
+	(void)mode; // (files don't have them yet)
+	return change_directory(path, VFS_FILE_CREATE | VFS_FILE_NEW);
+}
+
+int rmdir(const char *path){
+	return change_directory(path, VFS_FILE_DELETE);
+}
 
 void sync(void){
 	vfs_sync();
