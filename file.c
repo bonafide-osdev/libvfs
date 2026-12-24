@@ -26,7 +26,7 @@ static const vfs_file_answer *wait_for(u32 type, u32 uid){
 		cap_id from = vfs_cap;
 		size_t size = ipc_recv(&from, &r, sizeof(r), NULL, 0, true);
 		if(size >= sizeof(r.answer) && r.answer.header.type == type && r.answer.uid == uid
-		   && size - sizeof(r.answer) == ((type == VFS_FILE_READ) ? r.answer.count : 0)){
+		   && size - sizeof(r.answer) == ((type != VFS_FILE_WRITE) ? r.answer.count : 0)){
 			return &r.answer;
 		}
 		if(size == 0){
@@ -94,6 +94,25 @@ int vfs_write(const char *path, u64 offset, const void *from, size_t count, u32 
 
 bool vfs_delete(const char *path){
 	return vfs_write(path, 0, NULL, 0, VFS_FILE_DELETE, NULL) == 0;
+}
+
+// Get an array of things that are this big
+static int get_list(u32 type, const char *path, u32 first, void *to, size_t max, size_t each){
+	const size_t most = VFS_FILE_READ_MAX / each;
+	const vfs_file_answer *a = file_ask(type, path, first, NULL, ((max < most) ? max : most) * each, 0);
+	if(a == NULL || a->status != vfs_file_ok || a->count % each != 0){
+		return -1;
+	}
+	memcpy(to, a->data, a->count);
+	return a->count / each;
+}
+
+int vfs_list(const char *path, u32 first, vfs_file_entry *entries, size_t max){
+	return get_list(VFS_FILE_LIST, path, first, entries, max, sizeof(vfs_file_entry));
+}
+
+int vfs_mounts(u32 first, vfs_mount *mounts, size_t max){
+	return get_list(VFS_MOUNTS, "", first, mounts, max, sizeof(vfs_mount));
 }
 
 void *vfs_load(const char *path, size_t *size, size_t max){
