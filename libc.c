@@ -32,6 +32,8 @@ static int result(const vfs_file_answer *a, u64 *size){
 			return -EEXIST;
 		case vfs_file_full:
 			return -ENOSPC;
+		case vfs_file_bad_name:
+			return -EINVAL;
 		default:
 			return -EIO;
 	}
