@@ -173,7 +173,11 @@ bool vfs_sync(void){
 void *vfs_load(const char *path, size_t *size, size_t max){
 	u64 whole;
 	char nothing;
-	if(vfs_read(path, 0, &nothing, 0, &whole) != 0 || whole == 0 || whole > max){
+	if(vfs_read(path, 0, &nothing, 0, &whole) != 0 || whole == 0){
+		return NULL;
+	}
+	if(whole > max){
+		printf("%s is too big (%llu bytes)\n", path, whole);
 		return NULL;
 	}
 	char *data = balloc(whole);
