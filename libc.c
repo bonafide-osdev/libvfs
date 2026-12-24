@@ -3,10 +3,60 @@
 // is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
 // this code is covered by the BGL (BFOS Global License)
 
+#include <errno.h>
+#include "string.h"
 #include "extra/file_hooks.h"
 #include "vfs/file.h"
 
-static const file_hooks vfs_hooks = { .read = vfs_read };
+#include "internal.h"
+
+_Static_assert(FILE_CREATE == VFS_FILE_CREATE && FILE_NEW == VFS_FILE_NEW && FILE_TRUNCATE == VFS_FILE_TRUNCATE
+	&& FILE_APPEND == VFS_FILE_APPEND && FILE_DELETE == VFS_FILE_DELETE, "these are given to VFS as they are");
+
+// What the hooks return for an answer
+static int result(const vfs_file_answer *a, u64 *size){
+	if(a == NULL){
+		return -EIO;
+	}
+	switch(a->status){
+		case vfs_file_ok:
+			if(size != NULL){
+				*size = a->size;
+			}
+			return a->count;
+		case vfs_file_not_found:
+			return -ENOENT;
+		case vfs_file_read_only:
+			return -EROFS;
+		case vfs_file_exists:
+			return -EEXIST;
+		case vfs_file_full:
+			return -ENOSPC;
+		default:
+			return -EIO;
+	}
+}
+
+static int read(const char *path, u64 offset, void *to, size_t max, u64 *size){
+	if(strlen(path) >= VFS_PATH_MAX){
+		return -ENAMETOOLONG;
+	}
+	const vfs_file_answer *a = file_ask(VFS_FILE_READ, path, offset, NULL, max, 0);
+	const int got = result(a, size);
+	if(got > 0){
+		memcpy(to, a->data, got);
+	}
+	return got;
+}
+
+static int write(const char *path, u64 offset, const void *from, size_t count, u32 flags, u64 *size){
+	if(strlen(path) >= VFS_PATH_MAX){
+		return -ENAMETOOLONG;
+	}
+	return result(file_ask(VFS_FILE_WRITE, path, offset, from, count, flags), size);
+}
+
+static const file_hooks vfs_hooks = { .read = read, .write = write };
 
 void vfs_files_for_libc(void){
 	__libc_set_files(&vfs_hooks);

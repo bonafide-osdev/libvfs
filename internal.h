@@ -1,0 +1,15 @@
+//              ---- internal.h ----
+// this source code (making up part of libvfs (the user-space library for the VFS engine))
+// is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
+// this code is covered by the BGL (BFOS Global License)
+
+#ifndef vfs_internal_h
+#define vfs_internal_h
+
+#include "vfs/file.h"
+
+// Ask VFS to read or write (data is NULL if there isn't any to write). It does VFS_FILE_READ_MAX
+// at most. The answer's there until the next one. NULL: there wasn't one
+const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags);
+
+#endif

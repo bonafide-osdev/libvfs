@@ -8,24 +8,26 @@
 #include "auth/auth.h"
 #include "vfs/file.h"
 
+#include "internal.h"
+
 #define WAIT 3000 // (in 100ths of a second: floppies are slow)
 
 static cap_id vfs_cap = { CAP_ALL };
 
 // Wait for the answer to a request. NULL: there wasn't one
-static const vfs_file_read_reply *wait_for(u32 uid){
+static const vfs_file_answer *wait_for(u32 type, u32 uid){
 	static union {
-		vfs_file_read_reply reply;
-		char data[sizeof(vfs_file_read_reply) + VFS_FILE_READ_MAX];
+		vfs_file_answer answer;
+		char data[sizeof(vfs_file_answer) + VFS_FILE_READ_MAX];
 	} r;
 	u64 start, now;
 	get_time(&start);
 	do{
 		cap_id from = vfs_cap;
 		size_t size = ipc_recv(&from, &r, sizeof(r), NULL, 0, true);
-		if(size >= sizeof(r.reply) && r.reply.header.type == VFS_FILE_READ && r.reply.uid == uid
-		   && r.reply.count == size - sizeof(r.reply)){
-			return &r.reply;
+		if(size >= sizeof(r.answer) && r.answer.header.type == type && r.answer.uid == uid
+		   && size - sizeof(r.answer) == ((type == VFS_FILE_READ) ? r.answer.count : 0)){
+			return &r.answer;
 		}
 		if(size == 0){
 			yield(); // (NPM's doesn't wait, and MM's doesn't if VFS is gone)
@@ -35,33 +37,63 @@ static const vfs_file_read_reply *wait_for(u32 uid){
 	return NULL;
 }
 
-int vfs_read(const char *path, u64 offset, void *to, size_t max, u64 *size){
+const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags){
 	static u32 uid = 0;
-	vfs_file_read vfr = {
-		.header = { VFS_FILE_READ, sizeof(vfr) - sizeof(vfs_packet) },
+	static union {
+		vfs_file_ask ask;
+		char data[sizeof(vfs_file_ask) + VFS_FILE_READ_MAX];
+	} m;
+	if(strlen(path) >= sizeof(m.ask.path)){
+		return NULL;
+	}
+	count = (count < VFS_FILE_READ_MAX) ? count : VFS_FILE_READ_MAX;
+	const size_t size = sizeof(m.ask) + ((data != NULL) ? count : 0);
+	m.ask = (vfs_file_ask){
+		.header = { type, size - sizeof(vfs_packet) },
 		.offset = offset,
 		.uid = ++uid,
-		.count = (max < VFS_FILE_READ_MAX) ? max : VFS_FILE_READ_MAX,
+		.count = count,
+		.flags = flags,
 	};
-	if(strlen(path) >= sizeof(vfr.path)){
-		return -1;
+	strcpy(m.ask.path, path);
+	if(data != NULL){
+		memcpy(m.ask.data, data, count);
 	}
-	strcpy(vfr.path, path);
 	if(vfs_cap.id == CAP_ALL){
 		vfs_cap = auth_get_service("vfs");
 	}
-	if(vfs_cap.id == CAP_ALL || !ipc_reply(vfs_cap, &vfr, sizeof(vfr), NULL, 0)){
+	if(vfs_cap.id == CAP_ALL || !ipc_reply(vfs_cap, &m, size, NULL, 0)){
+		return NULL;
+	}
+	const vfs_file_answer *a = wait_for(type, uid);
+	return (a != NULL && a->status == vfs_file_ok && a->count > count) ? NULL : a;
+}
+
+int vfs_read(const char *path, u64 offset, void *to, size_t max, u64 *size){
+	const vfs_file_answer *a = file_ask(VFS_FILE_READ, path, offset, NULL, max, 0);
+	if(a == NULL || a->status != vfs_file_ok){
 		return -1;
 	}
-	const vfs_file_read_reply *r = wait_for(uid);
-	if(r == NULL || r->status != vfs_file_ok || r->count > vfr.count){
-		return -1;
-	}
-	memcpy(to, r->data, r->count);
+	memcpy(to, a->data, a->count);
 	if(size != NULL){
-		*size = r->size;
+		*size = a->size;
 	}
-	return r->count;
+	return a->count;
+}
+
+int vfs_write(const char *path, u64 offset, const void *from, size_t count, u32 flags, u64 *size){
+	const vfs_file_answer *a = file_ask(VFS_FILE_WRITE, path, offset, from, count, flags);
+	if(a == NULL || a->status != vfs_file_ok){
+		return -1;
+	}
+	if(size != NULL){
+		*size = a->size;
+	}
+	return a->count;
+}
+
+bool vfs_delete(const char *path){
+	return vfs_write(path, 0, NULL, 0, VFS_FILE_DELETE, NULL) == 0;
 }
 
 void *vfs_load(const char *path, size_t *size, size_t max){
