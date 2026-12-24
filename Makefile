@@ -1,5 +1,5 @@
 # libvfs: what programs that use files need
-C_CODE = file.c libc.c
+C_CODE = file.c directory.c libc.c
 CLEAN = libvfs.a libfsdriver.a driver.o driver.deps
 
 # and libfsdriver: what drivers for file systems need (it isn't a shared library)

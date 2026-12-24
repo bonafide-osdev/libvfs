@@ -125,6 +125,11 @@ bool vfs_delete(const char *path){
 	return vfs_write(path, 0, NULL, 0, VFS_FILE_DELETE, NULL) == 0;
 }
 
+bool vfs_rename(const char *path, const char *new_path){
+	char to[VFS_PATH_MAX];
+	return __libc_full_path(new_path, to) == 0 && vfs_write(path, 0, to, strlen(to) + 1, VFS_FILE_RENAME, NULL) >= 0;
+}
+
 // Get an array of things that are this big
 static int get_list(u32 type, const char *path, u32 first, void *to, size_t max, size_t each){
 	const size_t most = VFS_FILE_READ_MAX / each;

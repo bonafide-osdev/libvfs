@@ -15,7 +15,7 @@
 
 _Static_assert(FILE_CREATE == VFS_FILE_CREATE && FILE_NEW == VFS_FILE_NEW && FILE_TRUNCATE == VFS_FILE_TRUNCATE
 	&& FILE_APPEND == VFS_FILE_APPEND && FILE_DELETE == VFS_FILE_DELETE
-	&& FILE_DIRECTORY == VFS_FILE_DIRECTORY, "these are given to VFS as they are");
+	&& FILE_DIRECTORY == VFS_FILE_DIRECTORY && FILE_RENAME == VFS_FILE_RENAME, "these are given to VFS as they are");
 
 // What the hooks return for an answer
 static int result(const vfs_file_answer *a, u64 *size){
@@ -44,6 +44,8 @@ static int result(const vfs_file_answer *a, u64 *size){
 			return -ENOTDIR;
 		case vfs_file_not_empty:
 			return -ENOTEMPTY;
+		case vfs_file_other_disk:
+			return -EXDEV;
 		default:
 			return -EIO;
 	}
@@ -73,7 +75,12 @@ static int write_file(const char *path, u64 offset, const void *from, size_t cou
 	return got;
 }
 
-static const file_hooks vfs_hooks = { .read = read_file, .write = write_file };
+static u32 file_changed(const char *path){
+	vfs_file_entry e;
+	return (vfs_list(path, 0, &e, 1) == 1) ? e.time : 0;
+}
+
+static const file_hooks vfs_hooks = { .read = read_file, .write = write_file, .changed = file_changed };
 
 static int change_directory(const char *name, u32 how){
 	char path[FILE_PATH_MAX];
