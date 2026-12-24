@@ -1,5 +1,5 @@
 # libvfs: what programs that use files need
-C_CODE = file.c
+C_CODE = file.c libc.c
 CLEAN = libvfs.a
 
 all: libvfs.a
