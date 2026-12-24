@@ -175,11 +175,27 @@ static void got_disk(const vfs_fs_is_disk *vfid, cap_id cap){
 	};
 	if(!us->start(disk)){
 		printf("%s: can't use this disk\n", us->name);
+		cap_destroy(cap);
 		free(disk);
 		return;
 	}
 	disk->next = disks;
 	disks = disk;
+}
+
+static void lost_disk(u32 id){
+	for(fs_disk **p = &disks; *p != NULL; p = &(*p)->next){
+		fs_disk *disk = *p;
+		if(disk->id == id){
+			*p = disk->next;
+			if(us->stop != NULL){
+				us->stop(disk);
+			}
+			cap_destroy(disk->driver); // (there's one for each disk)
+			free(disk);
+			return;
+		}
+	}
 }
 
 static void is_disk(const vfs_fs_is_disk *vfid, size_t size, cap_id cap){
@@ -204,6 +220,8 @@ static void is_disk(const vfs_fs_is_disk *vfid, size_t size, cap_id cap){
 		answer(vfid, ours ? vfs_fs_is_disk_accept : vfs_fs_is_disk_reject, 0, 0, label);
 	}else if(vfid->state == vfs_fs_is_disk_accept && cap.id != 0){
 		got_disk(vfid, cap);
+	}else if(vfid->state == vfs_fs_is_disk_gone){
+		lost_disk(vfid->id);
 	}else{
 		printf("%s: Unknown state (%u) of vfs_fs_is_disk message\n", us->name, (unsigned)vfid->state);
 	}
