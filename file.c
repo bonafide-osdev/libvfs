@@ -3,6 +3,7 @@
 // is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
 // this code is covered by the BGL (BFOS Global License)
 
+#include "stdio.h"
 #include "string.h"
 #include "sys/os.h"
 #include "auth/auth.h"
@@ -113,6 +114,21 @@ int vfs_list(const char *path, u32 first, vfs_file_entry *entries, size_t max){
 
 int vfs_mounts(u32 first, vfs_mount *mounts, size_t max){
 	return get_list(VFS_MOUNTS, "", first, mounts, max, sizeof(vfs_mount));
+}
+
+bool vfs_sync(void){
+	vfs_mount mount;
+	bool ok = true;
+	int got;
+	for(u32 i = 0; (got = vfs_mounts(i, &mount, 1)) == 1; i++){
+		if(mount.writable){
+			char path[sizeof(mount.name) + 4];
+			snprintf(path, sizeof(path), ":%s:/", mount.name);
+			const vfs_file_answer *a = file_ask(VFS_FILE_SYNC, path, 0, NULL, 0, 0);
+			ok = (a != NULL && a->status == vfs_file_ok) && ok;
+		}
+	}
+	return ok && got == 0;
 }
 
 void *vfs_load(const char *path, size_t *size, size_t max){

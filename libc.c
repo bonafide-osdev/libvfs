@@ -4,6 +4,8 @@
 // this code is covered by the BGL (BFOS Global License)
 
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "string.h"
 #include "extra/file_hooks.h"
 #include "vfs/file.h"
@@ -39,7 +41,7 @@ static int result(const vfs_file_answer *a, u64 *size){
 	}
 }
 
-static int read(const char *path, u64 offset, void *to, size_t max, u64 *size){
+static int read_file(const char *path, u64 offset, void *to, size_t max, u64 *size){
 	if(strlen(path) >= VFS_PATH_MAX){
 		return -ENAMETOOLONG;
 	}
@@ -51,14 +53,30 @@ static int read(const char *path, u64 offset, void *to, size_t max, u64 *size){
 	return got;
 }
 
-static int write(const char *path, u64 offset, const void *from, size_t count, u32 flags, u64 *size){
+static int write_file(const char *path, u64 offset, const void *from, size_t count, u32 flags, u64 *size){
 	if(strlen(path) >= VFS_PATH_MAX){
 		return -ENAMETOOLONG;
 	}
 	return result(file_ask(VFS_FILE_WRITE, path, offset, from, count, flags), size);
 }
 
-static const file_hooks vfs_hooks = { .read = read, .write = write };
+static const file_hooks vfs_hooks = { .read = read_file, .write = write_file };
+
+void sync(void){
+	vfs_sync();
+}
+
+// (this does all of them)
+int fsync(int fd){
+	if(fcntl(fd, F_GETFL) < 0){
+		return -1;
+	}
+	if(!vfs_sync()){
+		errno = EIO;
+		return -1;
+	}
+	return 0;
+}
 
 void vfs_files_for_libc(void){
 	__libc_set_files(&vfs_hooks);
