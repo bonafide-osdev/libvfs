@@ -14,6 +14,11 @@
 #define WAIT 3000 // (in 100ths of a second: floppies are slow)
 
 static cap_id vfs_cap = { CAP_ALL };
+static u32 for_user = 0;
+
+void vfs_for_user(u32 user){
+	for_user = user;
+}
 
 // Wait for the answer to a request. NULL: there wasn't one
 static const vfs_file_answer *wait_for(u32 type, u32 uid){
@@ -55,6 +60,7 @@ const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const vo
 		.uid = ++uid,
 		.count = count,
 		.flags = flags,
+		.user = for_user,
 	};
 	strcpy(m.ask.path, path);
 	if(data != NULL){
