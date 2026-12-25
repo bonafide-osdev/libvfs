@@ -10,6 +10,8 @@
 #include "devmgr/devmgr.h"
 #include "vfs/driver.h"
 
+#include "cache.h"
+
 #define WAIT 1000 // how long a disk's driver has to answer (in 100ths of a second, as all of these are)
 #define TIDY_AFTER 100
 #define BUSY_FOR 5 // how long after the last request that another is likely to be soon
@@ -71,7 +73,7 @@ bool fs_disk_read(fs_disk *disk, u64 block, u32 count, void *to){
 	const u32 max = VFS_DISK_READ_MAX / disk->block_size;
 	for(u32 done = 0, some; done < count; done += some){
 		some = (count - done < max) ? count - done : max;
-		if(block + count > disk->blocks || !read_some(disk, block + done, some, (char *)to + (size_t)done * disk->block_size)){
+		if(block + count > disk->blocks || !cache_read(disk, block + done, some, (char *)to + (size_t)done * disk->block_size, read_some)){
 			printf("%s: couldn't read from the disk\n", us->name);
 			return false;
 		}
@@ -109,8 +111,10 @@ bool fs_disk_write(fs_disk *disk, u64 block, u32 count, const void *from){
 			// (what's here might not be what's there now, so writing more could make it worse)
 			printf("%s: couldn't write to the disk, so it's read-only from now on\n", us->name);
 			disk->writable = false;
+			cache_forget(disk);
 			return false;
 		}
+		cache_wrote(disk, block + done, some, (const char *)from + (size_t)done * disk->block_size);
 	}
 	return true;
 }
@@ -191,6 +195,7 @@ static void lost_disk(u32 id){
 			if(us->stop != NULL){
 				us->stop(disk);
 			}
+			cache_forget(disk);
 			cap_destroy(disk->driver); // (there's one for each disk)
 			free(disk);
 			return;
