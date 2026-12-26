@@ -14,6 +14,7 @@
 
 #define WAIT 1000 // how long a disk's driver has to answer (in 100ths of a second, as all of these are)
 #define TIDY_AFTER 100
+#define TIDY_AT_LEAST 500 // how long it can wait if there's always something else to do
 #define BUSY_FOR 5 // how long after the last request that another is likely to be soon
 
 static const fs_driver *us;
@@ -315,29 +316,38 @@ static void file_request(vfs_file_ask *ask){
 	send_vfs(&r, sizeof(r.answer) + length);
 }
 
-// Get the next message. If there's something to tidy, that's done once there hasn't been one for a while
+// Get the next message. If there's something to tidy, that's done once there hasn't been one for a while. (Or
+// when it has waited for too long)
 static size_t next_message(cap_id *from, void *to, size_t max, cap_id *cap){
+	static u64 changed_at = 0; // (0: it hasn't)
 	bool changed = false;
 	for(const fs_disk *disk = disks; disk != NULL; disk = disk->next){
 		changed = changed || (disk->changed && us->tidy != NULL);
 	}
 	const u64 start = now();
+	if(!changed){
+		changed_at = 0;
+	}else if(changed_at == 0){
+		changed_at = start;
+	}
 	while(changed){
+		const u64 waited = now() - start;
+		if(waited >= TIDY_AFTER || start - changed_at >= TIDY_AT_LEAST){
+			for(fs_disk *disk = disks; disk != NULL; disk = disk->next){
+				tidy(disk);
+			}
+			changed_at = 0;
+			break;
+		}
 		*from = (cap_id){ CAP_ALL };
 		const size_t size = ipc_recv(from, to, max, cap, 1, false);
 		if(size != 0 || from->id != CAP_ALL){
 			return size;
 		}
-		const u64 waited = now() - start;
 		if(waited < BUSY_FOR){
 			yield();
-		}else if(waited < TIDY_AFTER){
-			thread_sleep(10);
 		}else{
-			for(fs_disk *disk = disks; disk != NULL; disk = disk->next){
-				tidy(disk);
-			}
-			changed = false;
+			thread_sleep(10);
 		}
 	}
 	*from = (cap_id){ CAP_ALL };
