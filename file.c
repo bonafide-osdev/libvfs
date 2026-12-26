@@ -3,6 +3,7 @@
 // is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
 // this code is covered by the BGL (BFOS Global License)
 
+#include <errno.h>
 #include <pthread.h>
 
 #include "stdio.h"
@@ -81,7 +82,8 @@ const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const vo
 		return NULL;
 	}
 	const vfs_file_answer *a = wait_for(type, uid);
-	return (a != NULL && a->status == vfs_file_ok && a->count > count) ? NULL : a;
+	// (what's in an answer about a link, or a path, has to fit too)
+	return (a != NULL && a->count > count) ? NULL : a;
 }
 
 int vfs_read(const char *name, u64 offset, void *to, size_t max, u64 *size){
@@ -130,12 +132,36 @@ bool vfs_rename(const char *path, const char *new_path){
 	return __libc_full_path(new_path, to) == 0 && vfs_write(path, 0, to, strlen(to) + 1, VFS_FILE_RENAME, NULL) >= 0;
 }
 
+int vfs_real_path(const char *name, bool follow, char to[VFS_PATH_MAX], u64 *size){
+	char path[VFS_PATH_MAX];
+	int got = __libc_full_path(name, path);
+	if(got != 0){
+		return got;
+	}
+	pthread_mutex_lock(&vfs_lock);
+	const vfs_file_answer *a = file_ask(VFS_FILE_PATH, path, 0, NULL, VFS_PATH_MAX, follow ? 0 : VFS_FILE_NO_FOLLOW);
+	got = file_result(a, size);
+	if(a != NULL && (a->status == vfs_file_ok || a->status == vfs_file_is_directory || a->status == vfs_file_link)){
+		if(a->count == 0 || a->data[a->count - 1] != '\0'){
+			got = -EIO;
+		}else{
+			strcpy(to, a->data);
+			got = (a->status == vfs_file_ok) ? VFS_ENTRY_FILE : (a->status == vfs_file_link) ? VFS_ENTRY_LINK : VFS_ENTRY_DIRECTORY;
+		}
+		if(size != NULL){
+			*size = a->size;
+		}
+	}
+	pthread_mutex_unlock(&vfs_lock);
+	return got;
+}
+
 // Get an array of things that are this big
-static int get_list(u32 type, const char *path, u32 first, void *to, size_t max, size_t each){
+static int get_list(u32 type, const char *path, u32 first, void *to, size_t max, size_t each, u32 flags){
 	const size_t most = VFS_FILE_READ_MAX / each;
 	int got = -1;
 	pthread_mutex_lock(&vfs_lock);
-	const vfs_file_answer *a = file_ask(type, path, first, NULL, ((max < most) ? max : most) * each, 0);
+	const vfs_file_answer *a = file_ask(type, path, first, NULL, ((max < most) ? max : most) * each, flags);
 	if(a != NULL && a->status == vfs_file_ok && a->count % each == 0){
 		memcpy(to, a->data, a->count);
 		got = a->count / each;
@@ -144,13 +170,17 @@ static int get_list(u32 type, const char *path, u32 first, void *to, size_t max,
 	return got;
 }
 
-int vfs_list(const char *name, u32 first, vfs_file_entry *entries, size_t max){
+int list_some(const char *name, u32 first, vfs_file_entry *entries, size_t max, u32 flags){
 	char path[VFS_PATH_MAX];
-	return (__libc_full_path(name, path) != 0) ? -1 : get_list(VFS_FILE_LIST, path, first, entries, max, sizeof(vfs_file_entry));
+	return (__libc_full_path(name, path) != 0) ? -1 : get_list(VFS_FILE_LIST, path, first, entries, max, sizeof(vfs_file_entry), flags);
+}
+
+int vfs_list(const char *name, u32 first, vfs_file_entry *entries, size_t max){
+	return list_some(name, first, entries, max, 0);
 }
 
 int vfs_mounts(u32 first, vfs_mount *mounts, size_t max){
-	return get_list(VFS_MOUNTS, "", first, mounts, max, sizeof(vfs_mount));
+	return get_list(VFS_MOUNTS, "", first, mounts, max, sizeof(vfs_mount), 0);
 }
 
 bool vfs_sync(void){

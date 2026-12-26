@@ -15,4 +15,10 @@
 extern pthread_mutex_t vfs_lock;
 const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags);
 
+// vfs_list, with VFS_FILE_NO_FOLLOW or 0
+int list_some(const char *path, u32 first, vfs_file_entry *entries, size_t max, u32 flags);
+
+// What libc's hooks return for an answer: how many bytes, or -ENOENT and so on
+int file_result(const vfs_file_answer *a, u64 *size);
+
 #endif

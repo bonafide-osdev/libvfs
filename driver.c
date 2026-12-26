@@ -238,6 +238,22 @@ static bool tidy(fs_disk *disk){
 	return ok;
 }
 
+// The link that's in the path of the request that we're doing (end is 0: there isn't one)
+static struct {
+	size_t end, length;
+	char to[VFS_PATH_MAX];
+} link;
+
+vfs_file_status fs_link(size_t end, const char *to, size_t length){
+	if(length == 0 || length >= sizeof(link.to)){
+		return vfs_file_long_path; // (VFS couldn't have it in a path)
+	}
+	link.end = end;
+	link.length = length;
+	memcpy(link.to, to, length);
+	return vfs_file_link;
+}
+
 // VFS wants something done with a file, for a program
 static void file_request(vfs_file_ask *ask){
 	static union {
@@ -251,6 +267,7 @@ static void file_request(vfs_file_ask *ask){
 	}
 	r.answer = (vfs_file_answer){ .uid = ask->uid, .status = vfs_file_not_found };
 	size_t length = 0;
+	link.end = 0;
 	if(disk == NULL || memchr(ask->path, '\0', sizeof(ask->path)) == NULL){
 		// (it's not found)
 	}else if(type == VFS_FILE_READ){
@@ -263,13 +280,22 @@ static void file_request(vfs_file_ask *ask){
 		}
 	}else if(type == VFS_FILE_LIST){
 		const int count = us->list(disk, ask->path, ask->offset, (vfs_file_entry *)r.answer.data, max / sizeof(vfs_file_entry));
+		if((ask->flags & VFS_FILE_NO_FOLLOW) && link.end == strlen(ask->path)){
+			link.end = 0; // (it's the link that they want to know about)
+		}
 		if(count >= 0){
 			r.answer.status = vfs_file_ok;
 			r.answer.count = length = count * sizeof(vfs_file_entry);
 		}
 	}else if(type == VFS_FILE_WRITE){
 		u64 size = 0;
-		r.answer.status = (us->write != NULL) ? us->write(disk, ask, &size) : vfs_file_read_only;
+		if(us->write == NULL){
+			r.answer.status = vfs_file_read_only;
+		}else if((ask->flags & VFS_FILE_LINK) && !us->links){
+			r.answer.status = vfs_file_no_links;
+		}else{
+			r.answer.status = us->write(disk, ask, &size);
+		}
 		if(r.answer.status == vfs_file_ok){
 			r.answer.size = size;
 			r.answer.count = ask->count;
@@ -278,6 +304,12 @@ static void file_request(vfs_file_ask *ask){
 	}else{ // (VFS_FILE_SYNC)
 		const bool tidied = tidy(disk);
 		r.answer.status = (fs_disk_sync(disk) && tidied) ? vfs_file_ok : vfs_file_error;
+	}
+	if(link.end != 0){
+		r.answer.status = vfs_file_link;
+		r.answer.size = link.end;
+		r.answer.count = length = link.length;
+		memcpy(r.answer.data, link.to, length);
 	}
 	r.answer.header = (vfs_packet){ type, sizeof(r.answer) - sizeof(vfs_packet) + length };
 	send_vfs(&r, sizeof(r.answer) + length);
