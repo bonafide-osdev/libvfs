@@ -13,6 +13,7 @@
 #include "cache.h"
 
 #define WAIT 1000 // how long a disk's driver has to answer (in 100ths of a second, as all of these are)
+#define WAIT_AGAIN 2000 // and how long it can take to be started again, if it crashes
 #define TIDY_AFTER 100
 #define TIDY_AT_LEAST 500 // how long it can wait if there's always something else to do
 #define BUSY_FOR 5 // how long after the last request that another is likely to be soon
@@ -31,26 +32,99 @@ static u64 now(void){
 
 static u32 last_uid = 0;
 
-// Send it something, and wait for the answer that's for this. Returns its size (0: there wasn't one)
-static size_t ask_disk(const fs_disk *disk, const void *ask, size_t size, u32 type, vfs_disk_read_reply *reply, size_t max){
-	if(!ipc_reply(disk->driver, (void *)ask, size, NULL, 0)){
-		return 0;
+// Messages from VFS that came while we waited for something else
+struct kept {
+	struct kept *next;
+	cap_id cap; // what came with it
+	size_t size;
+	char data[];
+};
+static struct kept *kept = NULL;
+
+static bool keep(const void *message, size_t size, cap_id cap){
+	struct kept *k = malloc(sizeof(*k) + size), **last = &kept;
+	if(k == NULL){
+		printf("%s: no memory for what VFS wants\n", us->name);
+		return false;
 	}
+	*k = (struct kept){ .cap = cap, .size = size };
+	memcpy(k->data, message, size);
+	while(*last != NULL){
+		last = &(*last)->next;
+	}
+	*last = k;
+	return true;
+}
+
+// A disk has a new driver. (starting: one that isn't in the list yet, or NULL)
+static void has_driver(u32 id, cap_id cap, fs_disk *starting){
+	for(fs_disk *disk = (starting != NULL && starting->id == id) ? starting : disks; disk != NULL; disk = disk->next){
+		if(disk->id == id){
+			if(disk->driver.id != CAP_ALL){
+				cap_destroy(disk->driver);
+			}
+			disk->driver = cap;
+			disk->lost = false;
+			return;
+		}
+	}
+	cap_destroy(cap);
+}
+
+static void no_driver(fs_disk *disk){
+	if(disk->driver.id != CAP_ALL){
+		cap_destroy(disk->driver);
+		disk->driver.id = CAP_ALL;
+	}
+}
+
+// The disk's driver has ended: wait for VFS to say that there's another. false: there isn't, or it's been too long
+static bool wait_for_driver(fs_disk *disk){
 	const u64 start = now();
-	do{
-		cap_id from = disk->driver;
-		const size_t got = ipc_recv(&from, reply, max, NULL, 0, true);
-		if(got >= sizeof(*reply) && reply->header.type == type && reply->uid == last_uid){
-			return got;
+	no_driver(disk);
+	while(!disk->lost && disk->driver.id == CAP_ALL && now() - start < WAIT_AGAIN){
+		static union {
+			vfs_fs_is_disk is_disk;
+			char data[sizeof(vfs_file_ask) + VFS_FILE_READ_MAX]; // (the biggest)
+		} p;
+		cap_id from = vfs, cap = { 0 };
+		const size_t size = ipc_recv(&from, &p, sizeof(p), &cap, 1, false);
+		const bool about = (size == sizeof(p.is_disk) && p.is_disk.header.type == VFS_FS_IS_DISK);
+		if(size == 0){
+			thread_sleep(10);
+		}else if(about && p.is_disk.state == vfs_fs_is_disk_again && cap.id != 0){
+			has_driver(p.is_disk.id, cap, disk);
+		}else{
+			keep(&p, size, cap);
+			disk->lost = disk->lost || (about && p.is_disk.state == vfs_fs_is_disk_gone && p.is_disk.id == disk->id);
 		}
-		if(got == 0){
-			yield(); // (the driver's gone)
+	}
+	disk->lost = (disk->driver.id == CAP_ALL); // (don't wait that long for each request)
+	return !disk->lost;
+}
+
+// Send it something, and wait for the answer that's for this. Returns its size (0: there wasn't one). If the driver ends
+// before it answers, its next one is asked: doing any of these twice is the same as once
+static size_t ask_disk(fs_disk *disk, const void *ask, size_t size, u32 type, vfs_disk_read_reply *reply, size_t max){
+	while(!disk->lost){
+		bool there = disk->driver.id != CAP_ALL && ipc_reply(disk->driver, (void *)ask, size, NULL, 0);
+		const u64 start = now();
+		while(there && now() - start < WAIT){
+			cap_id from = disk->driver;
+			const size_t got = ipc_recv(&from, reply, max, NULL, 0, true);
+			if(got >= sizeof(*reply) && reply->header.type == type && reply->uid == last_uid){
+				return got;
+			}
+			there = (got != 0);
 		}
-	}while(now() - start < WAIT);
+		if(there || !wait_for_driver(disk)){
+			break;
+		}
+	}
 	return 0;
 }
 
-static bool read_some(const fs_disk *disk, u64 block, u32 count, void *to){
+static bool read_some(fs_disk *disk, u64 block, u32 count, void *to){
 	static union {
 		vfs_disk_read_reply reply;
 		char data[sizeof(vfs_disk_read_reply) + VFS_DISK_READ_MAX];
@@ -82,7 +156,7 @@ bool fs_disk_read(fs_disk *disk, u64 block, u32 count, void *to){
 	return true;
 }
 
-static bool write_some(const fs_disk *disk, u64 block, u32 count, const void *from){
+static bool write_some(fs_disk *disk, u64 block, u32 count, const void *from){
 	static union {
 		vfs_disk_write write;
 		char data[sizeof(vfs_disk_write) + VFS_DISK_READ_MAX];
@@ -197,7 +271,7 @@ static void lost_disk(u32 id){
 				us->stop(disk);
 			}
 			cache_forget(disk);
-			cap_destroy(disk->driver); // (there's one for each disk)
+			no_driver(disk); // (there's a cap for each disk)
 			free(disk);
 			return;
 		}
@@ -226,6 +300,8 @@ static void is_disk(const vfs_fs_is_disk *vfid, size_t size, cap_id cap){
 		answer(vfid, ours ? vfs_fs_is_disk_accept : vfs_fs_is_disk_reject, 0, 0, label);
 	}else if(vfid->state == vfs_fs_is_disk_accept && cap.id != 0){
 		got_disk(vfid, cap);
+	}else if(vfid->state == vfs_fs_is_disk_again && cap.id != 0){
+		has_driver(vfid->id, cap, NULL);
 	}else if(vfid->state == vfs_fs_is_disk_gone){
 		lost_disk(vfid->id);
 	}else{
@@ -320,6 +396,16 @@ static void file_request(vfs_file_ask *ask){
 // when it has waited for too long)
 static size_t next_message(cap_id *from, void *to, size_t max, cap_id *cap){
 	static u64 changed_at = 0; // (0: it hasn't)
+	if(kept != NULL){
+		struct kept *k = kept;
+		const size_t size = k->size; // (it fitted in one that's as big)
+		kept = k->next;
+		*from = vfs;
+		*cap = k->cap;
+		memcpy(to, k->data, size);
+		free(k);
+		return size;
+	}
 	bool changed = false;
 	for(const fs_disk *disk = disks; disk != NULL; disk = disk->next){
 		changed = changed || (disk->changed && us->tidy != NULL);
@@ -375,8 +461,14 @@ int fs_driver_main(const fs_driver *fs){
 		cap_id from, cap = { 0 };
 		const size_t size = next_message(&from, &p, sizeof(p), &cap);
 		const u32 type = p.header.type;
-		if(size == 0){
-			continue; // (someone's gone)
+		if(size == 0){ // (someone's gone)
+			for(fs_disk *disk = disks; disk != NULL && from.id != CAP_ALL; disk = disk->next){
+				if(disk->driver.id == from.id){
+					no_driver(disk);
+					break;
+				}
+			}
+			continue;
 		}else if(from.id == devmgr_get_cap().id && size == sizeof(p.engine) && type == DEVMGR_DRIVER_ENGINE_CONNECT){
 			engine_connected(p.engine.cap);
 		}else if(from.id == vfs.id && size >= sizeof(p.is_disk) && type == VFS_FS_IS_DISK){

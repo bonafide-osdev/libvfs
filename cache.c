@@ -97,7 +97,7 @@ static piece *get_empty(void){
 	return p;
 }
 
-bool cache_read(const fs_disk *disk, u64 block, u32 count, void *to, cache_reader read){
+bool cache_read(fs_disk *disk, u64 block, u32 count, void *to, cache_reader read){
 	const u32 each = PIECE / disk->block_size;
 	while(count > 0){
 		const u64 number = block / each;
