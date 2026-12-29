@@ -1,7 +1,7 @@
 //              ---- driver.c ----
 // this source code (making up part of libfsdriver)
-// is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
-// this code is covered by the BGL (BFOS Global License)
+// is copyright 2026 Scott Parlane
+// SPDX-License-Identifier: LGPL-3.0-only
 
 #include "stdio.h"
 #include "stdlib.h"

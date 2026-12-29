@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Scott Parlane
+// SPDX-License-Identifier: LGPL-3.0-only
+
 /*
  * What starts a program that's from somewhere else, and so doesn't know that it has to connect to
  * auth and the file systems first. The compiler for BFOS puts this in crt0.o, and lib's cstart.c
