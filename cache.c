@@ -1,7 +1,7 @@
 //              ---- cache.c ----
 // this source code (making up part of libfsdriver)
-// is copyright 2008 ScottNZ LTD, ALL RIGHTS RESERVED
-// this code is covered by the BGL (BFOS Global License)
+// is copyright 2026 Scott Parlane
+// SPDX-License-Identifier: LGPL-3.0-only
 
 // Keep what's been read from disks, as it's likely to be read again. (The FS driver that has a disk is the only one
 // that writes to it, so nothing else can change what's here.) It's at most a quarter of the memory that there would be
