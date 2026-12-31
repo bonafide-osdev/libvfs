@@ -188,6 +188,35 @@ int vfs_mounts(u32 first, vfs_mount *mounts, size_t max){
 	return get_list(VFS_MOUNTS, "", first, mounts, max, sizeof(vfs_mount), 0);
 }
 
+int vfs_get_shares(const char *name, vfs_share *to, size_t max){
+	char path[VFS_PATH_MAX];
+	int got = __libc_full_path(name, path);
+	if(got == 0){
+		pthread_mutex_lock(&vfs_lock);
+		const vfs_file_answer *a = file_ask(VFS_FILE_READ, path, 0, NULL, VFS_SHARES_MAX * sizeof(vfs_share), VFS_FILE_SHARES);
+		got = file_result(a, NULL);
+		if(got >= 0){
+			got /= sizeof(vfs_share);
+			memcpy(to, a->data, (((size_t)got < max) ? (size_t)got : max) * sizeof(vfs_share));
+		}
+		pthread_mutex_unlock(&vfs_lock);
+	}
+	errno = (got < 0) ? -got : errno;
+	return (got < 0) ? -1 : got;
+}
+
+bool vfs_set_shares(const char *name, const vfs_share *shares, size_t count){
+	char path[VFS_PATH_MAX];
+	int got = (count > VFS_SHARES_MAX) ? -EINVAL : __libc_full_path(name, path);
+	if(got == 0){
+		pthread_mutex_lock(&vfs_lock);
+		got = file_result(file_ask(VFS_FILE_WRITE, path, 0, shares, count * sizeof(vfs_share), VFS_FILE_SHARES), NULL);
+		pthread_mutex_unlock(&vfs_lock);
+	}
+	errno = (got < 0) ? -got : errno;
+	return got >= 0;
+}
+
 u32 vfs_who(void){
 	static u32 who = 0; // (once someone's logged in to a program, it's always theirs)
 	pthread_mutex_lock(&vfs_lock);
