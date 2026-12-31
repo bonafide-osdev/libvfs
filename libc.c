@@ -16,7 +16,7 @@
 _Static_assert(FILE_CREATE == VFS_FILE_CREATE && FILE_NEW == VFS_FILE_NEW && FILE_TRUNCATE == VFS_FILE_TRUNCATE
 	&& FILE_APPEND == VFS_FILE_APPEND && FILE_DELETE == VFS_FILE_DELETE
 	&& FILE_DIRECTORY == VFS_FILE_DIRECTORY && FILE_RENAME == VFS_FILE_RENAME && FILE_LINK == VFS_FILE_LINK && FILE_TIME == VFS_FILE_TIME
-	&& FILE_MODE == VFS_FILE_MODE && FILE_OPEN == VFS_FILE_OPEN && FILE_OWNER == VFS_FILE_OWNER
+	&& FILE_MODE == VFS_FILE_MODE && FILE_OPEN == VFS_FILE_OPEN && FILE_OWNER == VFS_FILE_OWNER && FILE_UMASK == VFS_MODE_NOT
 	&& FILE_IS_FILE == VFS_ENTRY_FILE && FILE_IS_DIRECTORY == VFS_ENTRY_DIRECTORY && FILE_IS_LINK == VFS_ENTRY_LINK, "these are given to VFS as they are");
 
 int file_result(const vfs_file_answer *a, u64 *size){
@@ -56,6 +56,8 @@ int file_result(const vfs_file_answer *a, u64 *size){
 			return -ENAMETOOLONG;
 		case vfs_file_not_allowed:
 			return -EACCES;
+		case vfs_file_no_owners:
+			return -ENOTSUP;
 		default:
 			return -EIO;
 	}

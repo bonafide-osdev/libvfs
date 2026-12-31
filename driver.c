@@ -358,6 +358,8 @@ static void file_request(vfs_file_ask *ask){
 	link.end = 0;
 	if(disk == NULL || memchr(ask->path, '\0', sizeof(ask->path)) == NULL){
 		// (it's not found)
+	}else if((ask->flags & VFS_FILE_SHARES) && !us->owners){
+		r.answer.status = vfs_file_no_owners;
 	}else if(type == VFS_FILE_READ){
 		u32 count = max;
 		u64 size = 0;
