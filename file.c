@@ -53,6 +53,10 @@ static const vfs_file_answer *wait_for(u32 type, u32 uid){
 }
 
 const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags){
+	return file_ask_mode(type, path, offset, data, count, flags, 0);
+}
+
+const vfs_file_answer *file_ask_mode(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags, u32 mode){
 	static u32 uid = 0;
 	static union {
 		vfs_file_ask ask;
@@ -70,6 +74,7 @@ const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const vo
 		.count = count,
 		.flags = flags,
 		.user = for_user,
+		.mode = mode,
 	};
 	strcpy(m.ask.path, path);
 	if(data != NULL){
@@ -181,6 +186,18 @@ int vfs_list(const char *name, u32 first, vfs_file_entry *entries, size_t max){
 
 int vfs_mounts(u32 first, vfs_mount *mounts, size_t max){
 	return get_list(VFS_MOUNTS, "", first, mounts, max, sizeof(vfs_mount), 0);
+}
+
+u32 vfs_who(void){
+	static u32 who = 0; // (once someone's logged in to a program, it's always theirs)
+	pthread_mutex_lock(&vfs_lock);
+	if(who == 0){
+		const vfs_file_answer *a = file_ask(VFS_FILE_LIST, "/", 0, NULL, 0, VFS_FILE_ITSELF);
+		who = (a != NULL) ? a->user : 0;
+	}
+	const u32 now = who;
+	pthread_mutex_unlock(&vfs_lock);
+	return now;
 }
 
 bool vfs_sync(void){

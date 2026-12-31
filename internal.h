@@ -14,6 +14,8 @@
 // at most. The answer's there until the next one, so lock vfs_lock first. NULL: there wasn't one
 extern pthread_mutex_t vfs_lock;
 const vfs_file_answer *file_ask(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags);
+// (the same, and who can use it if it's made)
+const vfs_file_answer *file_ask_mode(u32 type, const char *path, u64 offset, const void *data, size_t count, u32 flags, u32 mode);
 
 // vfs_list, with VFS_FILE_NO_FOLLOW or 0
 int list_some(const char *path, u32 first, vfs_file_entry *entries, size_t max, u32 flags);

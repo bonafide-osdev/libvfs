@@ -331,6 +331,13 @@ vfs_file_status fs_link(size_t end, const char *to, size_t length){
 	return vfs_file_link;
 }
 
+static bool is_directory(fs_disk *disk, const char *path){
+	char nothing;
+	u32 count = 0;
+	u64 size;
+	return us->read(disk, path, 0, &nothing, &count, &size) == vfs_file_is_directory;
+}
+
 // VFS wants something done with a file, for a program
 static void file_request(vfs_file_ask *ask){
 	static union {
@@ -343,6 +350,10 @@ static void file_request(vfs_file_ask *ask){
 		disk = disk->next;
 	}
 	r.answer = (vfs_file_answer){ .uid = ask->uid, .status = vfs_file_not_found };
+	if(disk != NULL){
+		disk->user = ask->user;
+		disk->flags = ask->flags;
+	}
 	size_t length = 0;
 	link.end = 0;
 	if(disk == NULL || memchr(ask->path, '\0', sizeof(ask->path)) == NULL){
@@ -356,13 +367,23 @@ static void file_request(vfs_file_ask *ask){
 			r.answer.count = length = count;
 		}
 	}else if(type == VFS_FILE_LIST){
-		const int count = us->list(disk, ask->path, ask->offset, (vfs_file_entry *)r.answer.data, max / sizeof(vfs_file_entry));
+		vfs_file_entry *entries = (vfs_file_entry *)r.answer.data;
+		const size_t most = max / sizeof(vfs_file_entry);
+		int count;
+		if((ask->flags & VFS_FILE_ITSELF) && !us->owners && most > 0 && is_directory(disk, ask->path)){
+			count = (ask->offset == 0);
+			entries[0] = (vfs_file_entry){ .directory = VFS_ENTRY_DIRECTORY };
+		}else{
+			count = us->list(disk, ask->path, ask->offset, entries, most);
+		}
 		if((ask->flags & VFS_FILE_NO_FOLLOW) && link.end == strlen(ask->path)){
 			link.end = 0; // (it's the link that they want to know about)
 		}
 		if(count >= 0){
 			r.answer.status = vfs_file_ok;
 			r.answer.count = length = count * sizeof(vfs_file_entry);
+		}else if(count == -2){
+			r.answer.status = vfs_file_not_allowed;
 		}
 	}else if(type == VFS_FILE_WRITE){
 		u64 size = 0;
@@ -370,6 +391,12 @@ static void file_request(vfs_file_ask *ask){
 			r.answer.status = vfs_file_read_only;
 		}else if((ask->flags & VFS_FILE_LINK) && !us->links){
 			r.answer.status = vfs_file_no_links;
+		}else if((ask->flags & (VFS_FILE_MODE | VFS_FILE_OWNER)) && !us->owners){
+			// (nothing changes, but it isn't wrong to ask)
+			char nothing;
+			u32 none = 0;
+			r.answer.status = us->read(disk, ask->path, 0, &nothing, &none, &size);
+			r.answer.status = (r.answer.status == vfs_file_is_directory) ? vfs_file_ok : r.answer.status;
 		}else{
 			r.answer.status = us->write(disk, ask, &size);
 		}
